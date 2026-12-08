@@ -630,6 +630,27 @@ describe('index build, incremental update and persistence', () => {
     assert.equal(searchIndex(updated.index, '残留').totalHits, 1);
   });
 
+  test('updateIndex warms the match-text cache only when it parsed something', () => {
+    const { index: first } = buildIndex({ root });
+    assert.ok(first, 'baseline index built');
+
+    // No file changed: every entry is reused, so its collapsed text is already cached.
+    const unchanged = updateIndex(first, { root });
+    assert.equal(unchanged.stats.parsed, 0);
+    assert.equal(unchanged.stats.warmed, 0, 'a no-op refresh warms nothing');
+
+    const file = path.join(root, PROJECT, 'session-a', 'session.v4.jsonl.zstd');
+    fs.appendFileSync(file, frame([assistantEvent(9, '追加的回复提到了水豚')]));
+    const changed = updateIndex(unchanged.index, { root });
+    assert.equal(changed.stats.parsed, 1);
+    assert.ok(changed.stats.warmed > 0, 'a refresh that parsed a file re-warms');
+    assert.equal(searchIndex(changed.index, '水豚').totalHits, 1, 'new entry still searchable');
+
+    // Restore the fixture: later tests read the same tree.
+    const restored = buildIndex({ root });
+    assert.ok(restored.index);
+  });
+
   test('updateIndex drops sessions whose directory disappeared', () => {
     const { index } = buildIndex({ root });
     fs.rmSync(path.join(root, PROJECT, 'session-b'), { recursive: true, force: true });
