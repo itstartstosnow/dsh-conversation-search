@@ -795,6 +795,42 @@ describe('incremental refresh', () => {
     assert.equal((await service.search('会话 B 初始内容')).totalSessions, 1, 'old content still indexed');
   });
 
+  it('throttles cache writes on incremental refreshes but not on cold builds', async (t) => {
+    const harness = createHarness({ serviceOptions: { persistThrottleMs: 60_000 } });
+    t.after(() => harness.cleanup());
+    const a = harness.write({ id: 'session-throttle-0031', events: [turnStart(0, 1), userMessage(1, '初始内容 THROTTLEBASE')] });
+    const service = harness.service();
+    await service.start();
+    const indexPath = service.paths.indexPath;
+    assert.ok(fs.existsSync(indexPath), 'the cold build writes the cache');
+    const firstWrite = fs.statSync(indexPath).mtimeMs;
+
+    // An incremental refresh that found new bytes must not rewrite a 100 MB+ cache
+    // when the previous write is younger than the throttle window.
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    appendSessionEvents(a.file, [userMessage(2, '追加内容 THROTTLENEW')]);
+    const scan = await service.refresh();
+    assert.equal(scan.parsed, 1);
+    assert.equal(fs.statSync(indexPath).mtimeMs, firstWrite, 'the throttled refresh skipped the write');
+    assert.equal((await service.search('THROTTLENEW')).totalSessions, 1, 'the new entry is searchable from memory');
+  });
+
+  it('writes the cache on every refresh when the throttle is zero', async (t) => {
+    const harness = createHarness({ serviceOptions: { persistThrottleMs: 0 } });
+    t.after(() => harness.cleanup());
+    const a = harness.write({ id: 'session-nothrottle-0032', events: [turnStart(0, 1), userMessage(1, '初始内容 NOTHROTTLEBASE')] });
+    const service = harness.service();
+    await service.start();
+    const indexPath = service.paths.indexPath;
+    const firstWrite = fs.statSync(indexPath).mtimeMs;
+
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    appendSessionEvents(a.file, [userMessage(2, '追加内容 NOTHROTTLENEW')]);
+    const scan = await service.refresh();
+    assert.equal(scan.parsed, 1);
+    assert.ok(fs.statSync(indexPath).mtimeMs > firstWrite, 'the write happened');
+  });
+
   it('drops deleted sessions on refresh', async (t) => {
     const harness = createHarness();
     t.after(() => harness.cleanup());

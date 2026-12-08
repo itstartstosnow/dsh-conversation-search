@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- 后台增量扫描间隔从 15 s 放宽到 60 s（`DEFAULT_REFRESH_INTERVAL_MS`）。每次扫描都要重走一遍会话目录并在宿主主线程上同步折叠匹配文本缓存，语料大了以后每 15 s 就有一次几百毫秒到数秒的阻塞，所有 HTTP 请求排在它后面。`/search` 仍会在索引超过 `DEFAULT_STALE_MS` 时强制扫描，按需的新鲜度不变。
+- 增量扫描的缓存落盘加上节流（`DEFAULT_PERSIST_THROTTLE_MS`，默认 5 分钟）。索引涨到 100 MB 以上后，一次序列化要阻塞宿主事件循环数秒（179 MB 实测：read 111 ms + JSON.parse 2010 ms + JSON.stringify 1674 ms + Buffer 1600 ms ≈ 5.3 s），增量扫描每轮都整份重写没必要。内存里的索引照旧实时；冷构建和 rebuild 不受影响。
+- `updateIndex` 只在真的解析了新文件时才 `warmMatchText`。复用的条目本来就在缓存里，空转一轮不该再折叠一遍全量文本。
+- 新增 `stats.warmed` 供测试与诊断观察本轮预热了多少条目。
+
 ## 0.1.1 - 2026-10-29
 
 - README 改为面向用户：截图各自配上标题、去掉实现细节与冗余限制。
